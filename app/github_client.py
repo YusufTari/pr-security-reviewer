@@ -68,3 +68,30 @@ def get_pr_files(installation_id: int, repo: str, pr_number: int) -> list[dict]:
     )
     response.raise_for_status()
     return response.json()
+
+def create_check_run(
+    installation_id: int,
+    repo: str,
+    head_sha: str,
+    conclusion: str,
+    title: str,
+    summary: str,
+) -> None:
+    """Report a finished check (success, neutral, or failure) on a commit."""
+    token = get_installation_token(installation_id)
+    response = requests.post(
+        f"{API}/repos/{repo}/check-runs",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+        },
+        json={
+            "name": "PR Guard",
+            "head_sha": head_sha,
+            "status": "completed",
+            "conclusion": conclusion,
+            "output": {"title": title, "summary": summary},
+        },
+        timeout=10,
+    )
+    response.raise_for_status()

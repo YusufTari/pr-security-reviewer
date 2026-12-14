@@ -5,7 +5,7 @@ import os
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 
-from app.github_client import get_pr_files, post_comment
+from app.github_client import create_check_run, get_pr_files, post_comment
 from app.scanner import build_report, scan_patch
 
 load_dotenv()
@@ -24,8 +24,10 @@ def verify_signature(body: bytes, signature_header: str | None) -> bool:
     return hmac.compare_digest(expected, signature_header)
 
 
-def review_pull_request(installation_id: int, repo: str, pr_number: int) -> None:
-    """Scan the PR's added lines and comment with the results."""
+def review_pull_request(
+    installation_id: int, repo: str, pr_number: int, head_sha: str
+) -> None:
+    """Scan the PR's added lines, comment, and report a pass/fail check."""
     print(f"Reviewing PR #{pr_number} in {repo}")
     findings = []
     for changed_file in get_pr_files(installation_id, repo, pr_number):
@@ -33,7 +35,23 @@ def review_pull_request(installation_id: int, repo: str, pr_number: int) -> None
         if patch:
             findings.extend(scan_patch(changed_file["filename"], patch))
     print(f"Found {len(findings)} possible secret(s)")
-    post_comment(installation_id, repo, pr_number, build_report(findings))
+
+    report = build_report(findings)
+    post_comment(installation_id, repo, pr_number, report)
+
+    if any(f.severity == "high" for f in findings):
+        conclusion = "failure"
+    elif findings:
+        conclusion = "neutral"
+    else:
+        conclusion = "success"
+    title = (
+        f"{len(findings)} possible secret(s) found"
+        if findings
+        else "No secrets found"
+    )
+    create_check_run(installation_id, repo, head_sha, conclusion, title, report)
+    print(f"Check result: {conclusion}")
 
 
 @app.get("/health")
@@ -59,6 +77,7 @@ async def webhook(request: Request, background_tasks: BackgroundTasks):
             payload["installation"]["id"],
             payload["repository"]["full_name"],
             payload["pull_request"]["number"],
+            payload["pull_request"]["head"]["sha"],
         )
 
     return {"received": True}
