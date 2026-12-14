@@ -52,3 +52,19 @@ def post_comment(installation_id: int, repo: str, pr_number: int, text: str) -> 
         timeout=10,
     )
     response.raise_for_status()
+
+
+def get_pr_files(installation_id: int, repo: str, pr_number: int) -> list[dict]:
+    """Get the list of files changed in a PR, including each file's diff."""
+    token = get_installation_token(installation_id)
+    response = requests.get(
+        f"{API}/repos/{repo}/pulls/{pr_number}/files",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+        },
+        params={"per_page": 100},
+        timeout=10,
+    )
+    response.raise_for_status()
+    return response.json()

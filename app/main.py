@@ -5,7 +5,8 @@ import os
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 
-from app.github_client import post_comment
+from app.github_client import get_pr_files, post_comment
+from app.scanner import build_report, scan_patch
 
 load_dotenv()
 
@@ -24,14 +25,15 @@ def verify_signature(body: bytes, signature_header: str | None) -> bool:
 
 
 def review_pull_request(installation_id: int, repo: str, pr_number: int) -> None:
-    """The bot's job. For now it just says hello."""
+    """Scan the PR's added lines and comment with the results."""
     print(f"Reviewing PR #{pr_number} in {repo}")
-    post_comment(
-        installation_id,
-        repo,
-        pr_number,
-        "Hello from my PR security bot! Scanning is coming soon.",
-    )
+    findings = []
+    for changed_file in get_pr_files(installation_id, repo, pr_number):
+        patch = changed_file.get("patch")  # missing for binary or huge files
+        if patch:
+            findings.extend(scan_patch(changed_file["filename"], patch))
+    print(f"Found {len(findings)} possible secret(s)")
+    post_comment(installation_id, repo, pr_number, build_report(findings))
 
 
 @app.get("/health")
@@ -50,8 +52,8 @@ async def webhook(request: Request, background_tasks: BackgroundTasks):
     action = payload.get("action")
     print(f"Verified event: {event}, action: {action}")
 
-    # Only react when a PR is opened or reopened
-    if event == "pull_request" and action in ("opened", "reopened"):
+    # Only react when a PR is opened, reopened, or gets new commits
+    if event == "pull_request" and action in ("opened", "reopened", "synchronize"):
         background_tasks.add_task(
             review_pull_request,
             payload["installation"]["id"],
